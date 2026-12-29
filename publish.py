@@ -1,0 +1,84 @@
+"""Apply the OneBetter identity to a fresh BeatArXiv site build."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from bs4 import BeautifulSoup, Tag
+
+DOMAIN = "onebetter.beatarxiv.org"
+ROOT = "https://beatarxiv.org/"
+
+
+def required(page: BeautifulSoup, selector: str) -> Tag:
+    element = page.select_one(selector)
+    if element is None:
+        raise ValueError(f"Missing board element {selector}")
+    return element
+
+
+def brand(path: Path, *, home: bool) -> None:
+    page = BeautifulSoup(path.read_text(encoding="utf-8"), "html.parser")
+    title = required(page, "head title")
+    original = title.get_text()
+    if home:
+        title.string = "OneBetter · Mathematical bounds on BeatArXiv"
+        required(page, "header h1").string = "OneBetter"
+        navigation = page.new_tag("nav", attrs={"aria-label": "Projects"})
+        navigation["style"] = "font-size:0.9rem;margin-bottom:1rem;color:var(--muted)"
+        for label, href in (("BeatArXiv", ROOT), ("Seed42", "https://seed42.beatarxiv.org/")):
+            link = page.new_tag("a", href=href)
+            link.string = label
+            if navigation.contents:
+                navigation.append("  ·  ")
+            navigation.append(link)
+        required(page, "header").insert(0, navigation)
+        required(page, "header p.lead").string = (
+            "OneBetter is BeatArXiv’s mathematical scoreboard. Improve a bound from a paper "
+            "or preprint and share a witness anyone can verify."
+        )
+        required(page, "header p.lead").insert_after(
+            BeautifulSoup('<p class="lead">Already using <a href="https://beatarxiv.org/#catalog">'
+                          'BeatArXiv</a>? Your links, agent instructions and contributions still work here. '
+                          'Both sites use the same records.</p>', "html.parser")
+        )
+        required(page, "head").append(page.new_tag("link", rel="canonical", href=ROOT))
+    else:
+        title.string = original.removesuffix(" · BeatArXiv") + " · OneBetter"
+        for link in page.select("a.back, nav.back a"):
+            if link.get_text(strip=True) in {"BeatArXiv", "← BeatArXiv scoreboard"}:
+                link.string = link.get_text().replace("BeatArXiv", "OneBetter")
+    for meta in page.select('meta[property="og:title"], meta[name="twitter:title"]'):
+        meta["content"] = title.get_text()
+    for tag, attr in (('link[rel="canonical"]', "href"), ('meta[property="og:url"]', "content")):
+        element = required(page, tag)
+        url = urlsplit(str(element[attr]))
+        if url.hostname != "beatarxiv.org":
+            raise ValueError(f"Unexpected source URL in {path}")
+        element[attr] = url._replace(netloc=DOMAIN).geturl()
+    path.write_text(str(page), encoding="utf-8")
+
+
+def publish(site: Path) -> None:
+    if (site / "CNAME").read_text().strip() != "beatarxiv.org":
+        raise ValueError("Expected a clean BeatArXiv build")
+    catalog = json.loads((site / "papers.json").read_bytes())
+    papers = catalog["papers"]
+    if not papers or len(papers) != catalog["count"]:
+        raise ValueError("Incomplete board catalog")
+    for paper in papers:
+        for section, filename in (("problems", "index.html"), ("verifiers", "verify.py")):
+            entry = site / section / paper["id"] / filename
+            if not entry.is_file():
+                raise FileNotFoundError(entry)
+    home = site / "index.html"
+    brand(home, home=True)
+    for section in ("problems", "contributors"):
+        for path in (site / section).rglob("index.html"):
+            brand(path, home=False)
+    (site / "CNAME").write_text(DOMAIN + "\n", encoding="ascii")
+
+
+if __name__ == "__main__":
+    publish(Path("site"))

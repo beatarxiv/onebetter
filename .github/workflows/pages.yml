@@ -1,0 +1,94 @@
+name: Publish OneBetter
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '8,23,38,53 * * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: onebetter-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.source.outputs.publish }}
+    steps:
+      - name: Look up the latest successful board deployment
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api=repos/beatarxiv/beatarxiv/deployments
+          deployment=$(gh api "$api?environment=github-pages&ref=main&per_page=1" --jq '.[0].id')
+          [[ "$deployment" =~ ^[0-9]+$ ]]
+          state=$(gh api "$api/$deployment/statuses" --jq '.[0].state')
+          if [[ "$state" != success ]]; then
+            echo "Board deployment is $state. Keeping the current site."
+            exit 0
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            current=$(curl -fsSL --max-time 15 https://onebetter.beatarxiv.org/board-deployment.txt || true)
+            if [[ "$current" == "$deployment" ]]; then exit 0; fi
+          fi
+          sha=$(gh api "$api/$deployment" --jq '.sha')
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "deployment=$deployment" >> "$GITHUB_OUTPUT"
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.source.outputs.publish
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: steps.source.outputs.publish
+        with:
+          repository: beatarxiv/beatarxiv
+          ref: ${{ steps.source.outputs.sha }}
+          path: board
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        if: steps.source.outputs.publish
+        with:
+          python-version: '3.12'
+      - name: Build the same board with OneBetter navigation
+        if: steps.source.outputs.publish
+        run: |
+          python3 -m pip install -r requirements.txt
+          python3 board/scripts/build_site.py --no-readme --site-dir "$PWD/site"
+          python3 test_publish.py
+          python3 publish.py
+          echo "${{ steps.source.outputs.deployment }}" > site/board-deployment.txt
+      - name: Refresh public research notes
+        if: steps.source.outputs.publish
+        continue-on-error: true
+        timeout-minutes: 4
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 board/scripts/fetch_research_notes.py --threads board/docs/research-threads.json --site-dir site
+      - uses: actions/upload-pages-artifact@v4
+        if: steps.source.outputs.publish
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
