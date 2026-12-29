@@ -30,6 +30,9 @@ class BoardCompatibility(unittest.TestCase):
             papers = json.loads((source / "papers.json").read_bytes())["papers"]
             self.assertEqual({card.get("id") for card in home.select("article.card")},
                              {"paper-" + p["id"] for p in papers})
+            og_image = output / "og-image.png"
+            self.assertTrue(og_image.is_file())
+            self.assertEqual(og_image.read_bytes(), Path("og-image.png").read_bytes())
             for path in source.rglob("*"):
                 if path.is_file() and path.suffix != ".html" and path.name != "CNAME":
                     self.assertEqual((output / path.relative_to(source)).read_bytes(),
@@ -39,6 +42,21 @@ class BoardCompatibility(unittest.TestCase):
                 canonical = page.select_one('link[rel="canonical"]')
                 self.assertEqual(canonical["href"], "https://onebetter.beatarxiv.org/" +
                                  path.relative_to(output).as_posix().removesuffix("index.html"))
+                self.assertEqual(
+                    page.select_one('meta[property="og:image"]')["content"],
+                    "https://onebetter.beatarxiv.org/og-image.png",
+                )
+                self.assertEqual(page.select_one('meta[property="og:image:width"]')["content"], "1200")
+                self.assertEqual(page.select_one('meta[property="og:image:height"]')["content"], "630")
+                self.assertTrue(page.select_one('meta[property="og:image:alt"]')["content"].strip())
+                self.assertEqual(
+                    page.select_one('meta[name="twitter:card"]')["content"],
+                    "summary_large_image",
+                )
+                self.assertEqual(
+                    page.select_one('meta[name="twitter:image"]')["content"],
+                    "https://onebetter.beatarxiv.org/og-image.png",
+                )
 
 
 if __name__ == "__main__":

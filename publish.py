@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import shutil
 from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup, Tag
@@ -11,6 +12,29 @@ DOMAIN = "onebetter.beatarxiv.org"
 ROOT = "https://beatarxiv.org/"
 SOURCE_JOIN = ROOT + "join.txt"
 ONEBETTER_JOIN = f"https://{DOMAIN}/join.txt"
+OG_IMAGE_FILENAME = "og-image.png"
+OG_IMAGE_SRC = Path(__file__).resolve().parent / OG_IMAGE_FILENAME
+OG_IMAGE_URL = f"https://{DOMAIN}/{OG_IMAGE_FILENAME}"
+OG_IMAGE_ALT = (
+    "OneBetter · BeatArXiv — Improve a mathematical bound and share a witness "
+    "anyone can verify."
+)
+SOCIAL_IMAGE_META: tuple[tuple[str, str, str], ...] = (
+    ("property", "og:image", OG_IMAGE_URL),
+    ("property", "og:image:width", "1200"),
+    ("property", "og:image:height", "630"),
+    ("property", "og:image:alt", OG_IMAGE_ALT),
+    ("name", "twitter:card", "summary_large_image"),
+    ("name", "twitter:image", OG_IMAGE_URL),
+)
+
+
+def set_meta(page: BeautifulSoup, attr: str, key: str, content: str) -> None:
+    existing = page.select_one(f'head meta[{attr}="{key}"]')
+    if existing is not None:
+        existing["content"] = content
+        return
+    required(page, "head").append(page.new_tag("meta", attrs={attr: key, "content": content}))
 
 
 def required(page: BeautifulSoup, selector: str) -> Tag:
@@ -65,6 +89,8 @@ def brand(path: Path, *, home: bool) -> None:
                 link.string = link.get_text().replace("BeatArXiv", "OneBetter")
     for meta in page.select('meta[property="og:title"], meta[name="twitter:title"]'):
         meta["content"] = title.get_text()
+    for attr, key, content in SOCIAL_IMAGE_META:
+        set_meta(page, attr, key, content)
     for tag, attr in (('link[rel="canonical"]', "href"), ('meta[property="og:url"]', "content")):
         element = required(page, tag)
         url = urlsplit(str(element[attr]))
@@ -91,6 +117,9 @@ def publish(site: Path) -> None:
     for section in ("problems", "contributors"):
         for path in (site / section).rglob("index.html"):
             brand(path, home=False)
+    if not OG_IMAGE_SRC.is_file():
+        raise FileNotFoundError(OG_IMAGE_SRC)
+    shutil.copyfile(OG_IMAGE_SRC, site / OG_IMAGE_FILENAME)
     (site / "CNAME").write_text(DOMAIN + "\n", encoding="ascii")
 
 
