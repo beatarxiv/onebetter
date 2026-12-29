@@ -19,6 +19,14 @@ class BoardCompatibility(unittest.TestCase):
             publish(output)
             home = BeautifulSoup((output / "index.html").read_bytes(), "html.parser")
             self.assertIsNotNone(home.find(id="catalog"))
+            agent_url = home.select_one("#agent-assignment a.agent-url")
+            self.assertIsNotNone(agent_url)
+            self.assertEqual(agent_url.get_text(strip=True), "https://onebetter.beatarxiv.org/join.txt")
+            copy_prompt = str(home.select_one("#copy-prompt-btn")["data-copy"])
+            prompt_code = home.select_one("#agent-prompt-code").get_text()
+            self.assertEqual(copy_prompt, prompt_code)
+            self.assertIn("https://onebetter.beatarxiv.org/join.txt", copy_prompt)
+            self.assertNotIn("https://beatarxiv.org/join.txt", copy_prompt)
             papers = json.loads((source / "papers.json").read_bytes())["papers"]
             self.assertEqual({card.get("id") for card in home.select("article.card")},
                              {"paper-" + p["id"] for p in papers})

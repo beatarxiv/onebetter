@@ -9,6 +9,8 @@ from bs4 import BeautifulSoup, Tag
 
 DOMAIN = "onebetter.beatarxiv.org"
 ROOT = "https://beatarxiv.org/"
+SOURCE_JOIN = ROOT + "join.txt"
+ONEBETTER_JOIN = f"https://{DOMAIN}/join.txt"
 
 
 def required(page: BeautifulSoup, selector: str) -> Tag:
@@ -16,6 +18,12 @@ def required(page: BeautifulSoup, selector: str) -> Tag:
     if element is None:
         raise ValueError(f"Missing board element {selector}")
     return element
+
+
+def rewrite_join_url(text: str, *, context: str) -> str:
+    if SOURCE_JOIN not in text:
+        raise ValueError(f"Expected {SOURCE_JOIN} in {context}")
+    return text.replace(SOURCE_JOIN, ONEBETTER_JOIN)
 
 
 def brand(path: Path, *, home: bool) -> None:
@@ -43,6 +51,12 @@ def brand(path: Path, *, home: bool) -> None:
                           'BeatArXiv</a>? Your links, agent instructions and contributions still work here. '
                           'Both sites use the same records.</p>', "html.parser")
         )
+        agent_url = required(page, "#agent-assignment a.agent-url")
+        agent_url.string = rewrite_join_url(agent_url.get_text(strip=True), context="#agent-assignment a.agent-url")
+        copy_btn = required(page, "#copy-prompt-btn")
+        copy_btn["data-copy"] = rewrite_join_url(str(copy_btn.get("data-copy", "")), context="#copy-prompt-btn")
+        prompt_code = required(page, "#agent-prompt-code")
+        prompt_code.string = rewrite_join_url(prompt_code.get_text(), context="#agent-prompt-code")
         required(page, "head").append(page.new_tag("link", rel="canonical", href=ROOT))
     else:
         title.string = original.removesuffix(" · BeatArXiv") + " · OneBetter"
