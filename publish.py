@@ -89,8 +89,18 @@ def brand(path: Path, *, home: bool) -> None:
                 link.string = link.get_text().replace("BeatArXiv", "OneBetter")
     for meta in page.select('meta[property="og:title"], meta[name="twitter:title"]'):
         meta["content"] = title.get_text()
-    for attr, key, content in SOCIAL_IMAGE_META:
-        set_meta(page, attr, key, content)
+    existing_og_image = page.select_one('head meta[property="og:image"]')
+    if not home and existing_og_image is not None:
+        img_url = urlsplit(str(existing_og_image.get("content", "")))
+        if img_url.hostname != "beatarxiv.org":
+            raise ValueError(f"Unexpected source og:image URL in {path}")
+        rewritten = img_url._replace(netloc=DOMAIN).geturl()
+        set_meta(page, "property", "og:image", rewritten)
+        set_meta(page, "name", "twitter:card", "summary_large_image")
+        set_meta(page, "name", "twitter:image", rewritten)
+    else:
+        for attr, key, content in SOCIAL_IMAGE_META:
+            set_meta(page, attr, key, content)
     for tag, attr in (('link[rel="canonical"]', "href"), ('meta[property="og:url"]', "content")):
         element = required(page, tag)
         url = urlsplit(str(element[attr]))
@@ -114,9 +124,11 @@ def publish(site: Path) -> None:
                 raise FileNotFoundError(entry)
     home = site / "index.html"
     brand(home, home=True)
-    for section in ("problems", "contributors"):
-        for path in (site / section).rglob("index.html"):
-            brand(path, home=False)
+    for section in ("problems", "contributors", "notes"):
+        section_dir = site / section
+        if section_dir.is_dir():
+            for path in section_dir.rglob("index.html"):
+                brand(path, home=False)
     if not OG_IMAGE_SRC.is_file():
         raise FileNotFoundError(OG_IMAGE_SRC)
     shutil.copyfile(OG_IMAGE_SRC, site / OG_IMAGE_FILENAME)

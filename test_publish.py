@@ -39,12 +39,17 @@ class BoardCompatibility(unittest.TestCase):
                                      path.read_bytes(), path)
             for path in output.rglob("index.html"):
                 page = BeautifulSoup(path.read_bytes(), "html.parser")
+                rel_dir = path.relative_to(output).as_posix().removesuffix("index.html")
                 canonical = page.select_one('link[rel="canonical"]')
-                self.assertEqual(canonical["href"], "https://onebetter.beatarxiv.org/" +
-                                 path.relative_to(output).as_posix().removesuffix("index.html"))
+                self.assertEqual(canonical["href"], "https://onebetter.beatarxiv.org/" + rel_dir)
+                expected_image = (
+                    f"https://onebetter.beatarxiv.org/{rel_dir}og-image.png"
+                    if rel_dir and (path.parent / "og-image.png").is_file()
+                    else "https://onebetter.beatarxiv.org/og-image.png"
+                )
                 self.assertEqual(
                     page.select_one('meta[property="og:image"]')["content"],
-                    "https://onebetter.beatarxiv.org/og-image.png",
+                    expected_image,
                 )
                 self.assertEqual(page.select_one('meta[property="og:image:width"]')["content"], "1200")
                 self.assertEqual(page.select_one('meta[property="og:image:height"]')["content"], "630")
@@ -55,7 +60,7 @@ class BoardCompatibility(unittest.TestCase):
                 )
                 self.assertEqual(
                     page.select_one('meta[name="twitter:image"]')["content"],
-                    "https://onebetter.beatarxiv.org/og-image.png",
+                    expected_image,
                 )
 
 
