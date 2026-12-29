@@ -1,0 +1,4 @@
+site/
+board/
+__pycache__/
+.venv/
