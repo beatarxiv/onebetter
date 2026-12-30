@@ -40,6 +40,7 @@ class BoardCompatibility(unittest.TestCase):
             for path in output.rglob("index.html"):
                 page = BeautifulSoup(path.read_bytes(), "html.parser")
                 rel_dir = path.relative_to(output).as_posix().removesuffix("index.html")
+                self.assertEqual(len(page.select('link[rel="canonical"]')), 1, path)
                 canonical = page.select_one('link[rel="canonical"]')
                 self.assertEqual(canonical["href"], "https://onebetter.beatarxiv.org/" + rel_dir)
                 expected_image = (
@@ -62,6 +63,32 @@ class BoardCompatibility(unittest.TestCase):
                     page.select_one('meta[name="twitter:image"]')["content"],
                     expected_image,
                 )
+
+    def test_later_board_changes(self) -> None:
+        with TemporaryDirectory() as tmp:
+            output = Path(tmp) / "site"
+            shutil.copytree("site", output)
+            home = output / "index.html"
+            home.write_text(home.read_text(encoding="utf-8").replace(
+                "</title>", '</title><link rel="canonical" href="https://beatarxiv.org/">', 1), encoding="utf-8")
+            section = output / "families" / "demo"
+            section.mkdir(parents=True)
+            handle = next(p.name for p in sorted((output / "contributors").iterdir()) if p.is_dir())
+            section.joinpath("index.html").write_text(
+                '<html><head><title>Demo · BeatArXiv</title>'
+                '<link rel="canonical" href="https://beatarxiv.org/families/demo/">'
+                '<meta property="og:url" content="https://beatarxiv.org/families/demo/"></head><body>'
+                '<a href="../../contributors/seed-only/">hub</a>'
+                f'<a href="../../contributors/{handle}/">here</a></body></html>', encoding="utf-8")
+            publish(output)
+            page = BeautifulSoup(home.read_bytes(), "html.parser")
+            self.assertEqual([link["href"] for link in page.select('link[rel="canonical"]')],
+                             ["https://onebetter.beatarxiv.org/"])
+            page = BeautifulSoup((section / "index.html").read_bytes(), "html.parser")
+            self.assertEqual(page.select_one('link[rel="canonical"]')["href"],
+                             "https://onebetter.beatarxiv.org/families/demo/")
+            self.assertEqual([a["href"] for a in page.select("a")],
+                             ["https://beatarxiv.org/contributors/seed-only/", f"../../contributors/{handle}/"])
 
 
 if __name__ == "__main__":

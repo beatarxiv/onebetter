@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import shutil
-from urllib.parse import urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from bs4 import BeautifulSoup, Tag
 
@@ -50,7 +50,7 @@ def rewrite_join_url(text: str, *, context: str) -> str:
     return text.replace(SOURCE_JOIN, ONEBETTER_JOIN)
 
 
-def brand(path: Path, *, home: bool) -> None:
+def brand(path: Path, site: Path, *, home: bool) -> None:
     page = BeautifulSoup(path.read_text(encoding="utf-8"), "html.parser")
     title = required(page, "head title")
     original = title.get_text()
@@ -81,7 +81,8 @@ def brand(path: Path, *, home: bool) -> None:
         copy_btn["data-copy"] = rewrite_join_url(str(copy_btn.get("data-copy", "")), context="#copy-prompt-btn")
         prompt_code = required(page, "#agent-prompt-code")
         prompt_code.string = rewrite_join_url(prompt_code.get_text(), context="#agent-prompt-code")
-        required(page, "head").append(page.new_tag("link", rel="canonical", href=ROOT))
+        if page.select_one('head link[rel="canonical"]') is None:
+            required(page, "head").append(page.new_tag("link", rel="canonical", href=ROOT))
     else:
         title.string = original.removesuffix(" · BeatArXiv") + " · OneBetter"
         for link in page.select("a.back, nav.back a"):
@@ -107,7 +108,22 @@ def brand(path: Path, *, home: bool) -> None:
         if url.hostname != "beatarxiv.org":
             raise ValueError(f"Unexpected source URL in {path}")
         element[attr] = url._replace(netloc=DOMAIN).geturl()
+    link_hub_contributors(page, path, site)
     path.write_text(str(page), encoding="utf-8")
+
+
+def link_hub_contributors(page: BeautifulSoup, path: Path, site: Path) -> None:
+    """Send links for contributors without a page here to the BeatArXiv hub.
+
+    The hub also lists people who only have Seed42 credits. Field Notes can name them.
+    """
+    for link in page.select('a[href*="contributors/"]'):
+        href = urlsplit(str(link["href"]))
+        if href.scheme or href.netloc:
+            continue
+        target = (path.parent / unquote(href.path)).resolve()
+        if target.parent == (site / "contributors").resolve() and not (target / "index.html").is_file():
+            link["href"] = f"{ROOT}contributors/{quote(target.name, safe='~')}/"
 
 
 def publish(site: Path) -> None:
@@ -123,12 +139,11 @@ def publish(site: Path) -> None:
             if not entry.is_file():
                 raise FileNotFoundError(entry)
     home = site / "index.html"
-    brand(home, home=True)
-    for section in ("problems", "contributors", "notes"):
-        section_dir = site / section
-        if section_dir.is_dir():
-            for path in section_dir.rglob("index.html"):
-                brand(path, home=False)
+    brand(home, site, home=True)
+    # Every page, so a section the board adds later never keeps the hub's canonical URL.
+    for path in site.rglob("index.html"):
+        if path != home:
+            brand(path, site, home=False)
     if not OG_IMAGE_SRC.is_file():
         raise FileNotFoundError(OG_IMAGE_SRC)
     shutil.copyfile(OG_IMAGE_SRC, site / OG_IMAGE_FILENAME)
