@@ -1,29 +1,57 @@
 """Check the published interface against a real, clean board build."""
 import json
-from pathlib import Path
 import shutil
-from tempfile import TemporaryDirectory
+import subprocess
+import sys
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import urljoin
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 
 from publish import publish
 
+ROOT = Path(__file__).resolve().parent
+
+
+def one(page: Tag, selector: str) -> Tag:
+    """A missing tag or a second tag both break the published contract."""
+    (element,) = page.select(selector)
+    return element
+
 
 class BoardCompatibility(unittest.TestCase):
+    source: Path
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        # Reuse the fresh CI build. Keep a local branded preview intact.
+        cls.source = Path("site")
+        marker = cls.source / "CNAME"
+        if marker.is_file() and marker.read_text().strip() == "beatarxiv.org":
+            return
+        board = ROOT / "board"
+        if not board.is_dir():
+            board = ROOT.parent / "beatarxiv"
+        cls.source = Path(cls.enterClassContext(TemporaryDirectory())) / "site"
+        subprocess.run([sys.executable, str(board / "scripts/build_site.py"),
+                        "--no-readme", "--site-dir", str(cls.source)], check=True)
+
     def test_bookmarks_agent_files_and_verifiers(self) -> None:
-        source = Path("site")
+        source = self.source
         with TemporaryDirectory() as tmp:
             output = Path(tmp) / "site"
             shutil.copytree(source, output)
             publish(output)
             home = BeautifulSoup((output / "index.html").read_bytes(), "html.parser")
             self.assertIsNotNone(home.find(id="catalog"))
-            agent_url = home.select_one("#agent-assignment a.agent-url")
-            self.assertIsNotNone(agent_url)
+            agent_url = one(home, "#agent-assignment a.agent-url")
             self.assertEqual(agent_url.get_text(strip=True), "https://onebetter.beatarxiv.org/join.txt")
-            copy_prompt = str(home.select_one("#copy-prompt-btn")["data-copy"])
-            prompt_code = home.select_one("#agent-prompt-code").get_text()
+            self.assertEqual(urljoin("https://onebetter.beatarxiv.org/", str(agent_url["href"])),
+                             agent_url.get_text(strip=True))
+            copy_prompt = str(one(home, "#copy-prompt-btn")["data-copy"])
+            prompt_code = one(home, "#agent-prompt-code").get_text()
             self.assertEqual(copy_prompt, prompt_code)
             self.assertIn("https://onebetter.beatarxiv.org/join.txt", copy_prompt)
             self.assertNotIn("https://beatarxiv.org/join.txt", copy_prompt)
@@ -32,45 +60,45 @@ class BoardCompatibility(unittest.TestCase):
                              {"paper-" + p["id"] for p in papers})
             og_image = output / "og-image.png"
             self.assertTrue(og_image.is_file())
-            self.assertEqual(og_image.read_bytes(), Path("og-image.png").read_bytes())
+            self.assertEqual(og_image.read_bytes(), (ROOT / "og-image.png").read_bytes())
             for path in source.rglob("*"):
                 if path.is_file() and path.suffix != ".html" and path.name != "CNAME":
                     self.assertEqual((output / path.relative_to(source)).read_bytes(),
                                      path.read_bytes(), path)
             for path in output.rglob("index.html"):
-                page = BeautifulSoup(path.read_bytes(), "html.parser")
+                page = home if path == output / "index.html" else BeautifulSoup(path.read_bytes(), "html.parser")
                 rel_dir = path.relative_to(output).as_posix().removesuffix("index.html")
-                self.assertEqual(len(page.select('link[rel="canonical"]')), 1, path)
-                canonical = page.select_one('link[rel="canonical"]')
-                self.assertEqual(canonical["href"], "https://onebetter.beatarxiv.org/" + rel_dir)
+                head = one(page, "head")
+                canonical = str(one(head, 'link[rel="canonical"]')["href"])
+                self.assertEqual(canonical, "https://onebetter.beatarxiv.org/" + rel_dir, path)
+                self.assertEqual(one(head, 'meta[property="og:url"]')["content"], canonical)
+                for cta in page.select(".field-note-cta a"):
+                    self.assertEqual(urljoin(canonical, str(cta["href"])), "https://onebetter.beatarxiv.org/join.txt")
+                for script in head.select('script[type="application/ld+json"]'):
+                    person = json.loads(script.get_text())
+                    if person.get("@type") == "Person":
+                        self.assertEqual(person["url"], canonical)
                 expected_image = (
                     f"https://onebetter.beatarxiv.org/{rel_dir}og-image.png"
                     if rel_dir and (path.parent / "og-image.png").is_file()
                     else "https://onebetter.beatarxiv.org/og-image.png"
                 )
-                self.assertEqual(
-                    page.select_one('meta[property="og:image"]')["content"],
-                    expected_image,
-                )
-                self.assertEqual(page.select_one('meta[property="og:image:width"]')["content"], "1200")
-                self.assertEqual(page.select_one('meta[property="og:image:height"]')["content"], "630")
-                self.assertTrue(page.select_one('meta[property="og:image:alt"]')["content"].strip())
-                self.assertEqual(
-                    page.select_one('meta[name="twitter:card"]')["content"],
-                    "summary_large_image",
-                )
-                self.assertEqual(
-                    page.select_one('meta[name="twitter:image"]')["content"],
-                    expected_image,
-                )
+                self.assertEqual(one(head, 'meta[property="og:image"]')["content"], expected_image)
+                self.assertEqual(one(head, 'meta[property="og:image:width"]')["content"], "1200")
+                self.assertEqual(one(head, 'meta[property="og:image:height"]')["content"], "630")
+                self.assertTrue(str(one(head, 'meta[property="og:image:alt"]')["content"]).strip())
+                self.assertEqual(one(head, 'meta[name="twitter:card"]')["content"], "summary_large_image")
+                self.assertEqual(one(head, 'meta[name="twitter:image"]')["content"], expected_image)
 
     def test_later_board_changes(self) -> None:
         with TemporaryDirectory() as tmp:
             output = Path(tmp) / "site"
-            shutil.copytree("site", output)
+            shutil.copytree(self.source, output)
             home = output / "index.html"
-            home.write_text(home.read_text(encoding="utf-8").replace(
-                "</title>", '</title><link rel="canonical" href="https://beatarxiv.org/">', 1), encoding="utf-8")
+            page = BeautifulSoup(home.read_bytes(), "html.parser")
+            for _ in range(2):
+                one(page, "head").append(page.new_tag("link", rel="canonical", href="https://beatarxiv.org/"))
+            home.write_text(str(page), encoding="utf-8")
             section = output / "families" / "demo"
             section.mkdir(parents=True)
             handle = next(p.name for p in sorted((output / "contributors").iterdir()) if p.is_dir())
@@ -79,16 +107,38 @@ class BoardCompatibility(unittest.TestCase):
                 '<link rel="canonical" href="https://beatarxiv.org/families/demo/">'
                 '<meta property="og:url" content="https://beatarxiv.org/families/demo/"></head><body>'
                 '<a href="../../contributors/seed-only/">hub</a>'
+                '<a href="/contributors/seed-only/index.html?view=all#posts">posts</a>'
+                '<a href="/contributors/index.html">directory</a>'
+                '<a href="https://example.org/contributors/guest/">external</a>'
                 f'<a href="../../contributors/{handle}/">here</a></body></html>', encoding="utf-8")
             publish(output)
             page = BeautifulSoup(home.read_bytes(), "html.parser")
             self.assertEqual([link["href"] for link in page.select('link[rel="canonical"]')],
                              ["https://onebetter.beatarxiv.org/"])
             page = BeautifulSoup((section / "index.html").read_bytes(), "html.parser")
-            self.assertEqual(page.select_one('link[rel="canonical"]')["href"],
+            self.assertEqual(one(page, 'link[rel="canonical"]')["href"],
                              "https://onebetter.beatarxiv.org/families/demo/")
             self.assertEqual([a["href"] for a in page.select("a")],
-                             ["https://beatarxiv.org/contributors/seed-only/", f"../../contributors/{handle}/"])
+                             ["https://beatarxiv.org/contributors/seed-only/",
+                              "https://beatarxiv.org/contributors/seed-only/?view=all#posts",
+                              "/contributors/index.html",
+                              "https://example.org/contributors/guest/", f"../../contributors/{handle}/"])
+
+    def test_invalid_subpage_leaves_board_unmodified(self) -> None:
+        with TemporaryDirectory() as tmp:
+            output = Path(tmp) / "site"
+            shutil.copytree(self.source, output)
+            subpage = output / "contributors/index.html"
+            page = BeautifulSoup(subpage.read_bytes(), "html.parser")
+            one(page, 'link[rel="canonical"]')["href"] = "https://beatarxiv.org/notes/"
+            subpage.write_text(str(page), encoding="utf-8")
+            before = {p: p.read_bytes() for p in output.rglob("index.html")}
+            with self.assertRaises(ValueError):
+                publish(output)
+            for path, contents in before.items():
+                self.assertEqual(path.read_bytes(), contents, path)
+            self.assertEqual((output / "CNAME").read_bytes(), (self.source / "CNAME").read_bytes())
+            self.assertFalse((output / "og-image.png").exists())
 
 
 if __name__ == "__main__":

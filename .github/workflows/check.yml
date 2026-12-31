@@ -1,0 +1,41 @@
+name: Check OneBetter
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: onebetter-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: beatarxiv/beatarxiv
+          ref: main
+          path: board
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install publisher and browser checks
+        run: |
+          if ! command -v rsvg-convert >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends librsvg2-bin
+          fi
+          python3 -m pip install -r requirements-check.txt
+      - name: Build and check the scoreboard
+        run: |
+          python3 board/scripts/build_site.py --no-readme --site-dir "$PWD/site"
+          python3 test_publish.py
+          python3 publish.py
+          python3 check_catalog.py
