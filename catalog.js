@@ -1,0 +1,103 @@
+// @ts-check
+// Keep the board's own filtering and bookmark handlers. The small-screen
+// selects and shareable URLs drive those same buttons, including new categories.
+(() => {
+  const catalog = document.getElementById('catalog');
+  const search = document.getElementById('search');
+  const compact = document.getElementById('compact-view');
+  const clear = document.getElementById('clear-filters');
+  const empty = document.getElementById('no-matches');
+  const tools = document.querySelector('.catalog-tools');
+  if (!(catalog instanceof HTMLDetailsElement && search instanceof HTMLInputElement &&
+        compact instanceof HTMLInputElement && clear instanceof HTMLButtonElement &&
+        empty && tools instanceof HTMLElement)) return;
+
+  const groups = Array.from(catalog.querySelectorAll('.filters'), container => {
+    const buttons = Array.from(container.querySelectorAll('button'));
+    const name = buttons[0]?.dataset.filterGroup;
+    const label = container.querySelector('.filter-label')?.textContent;
+    if (!name || !label) throw new Error('Missing board filter group');
+    const select = document.createElement('select');
+    select.name = name;
+    select.className = 'theme-select';
+    select.setAttribute('aria-label', label);
+    for (const button of buttons) {
+      select.add(new Option(button.textContent, button.dataset.value));
+    }
+    select.addEventListener('change', () => buttons[select.selectedIndex].click());
+    container.append(select);
+    return { buttons, select };
+  });
+
+  // Reading the controls also reflects resets made by the board when a user
+  // follows a link to a paper hidden by their current filters.
+  const render = () => {
+    const params = new URLSearchParams();
+    for (const { buttons, select } of groups) {
+      for (const [index, button] of buttons.entries()) {
+        const active = button.classList.contains('active');
+        button.setAttribute('aria-pressed', String(active));
+        if (active) select.selectedIndex = index;
+      }
+      if (select.value !== 'all') params.set(select.name, select.value);
+    }
+    if (search.value) params.set('q', search.value);
+    clear.disabled = !params.size;
+    empty.hidden = !!catalog.querySelector('article.card:not(.hidden)');
+    catalog.classList.toggle('compact', compact.checked);
+    if (compact.checked) params.set('view', 'compact');
+    return params;
+  };
+
+  let restoring = false;
+  const update = () => {
+    if (restoring) return;
+    catalog.querySelector('.highlight')?.classList.remove('highlight');
+    const url = new URL(location.href);
+    for (const { select } of groups) url.searchParams.delete(select.name);
+    url.searchParams.delete('q');
+    url.searchParams.delete('view');
+    render().forEach((value, key) => url.searchParams.set(key, value));
+    url.hash = 'catalog';
+    history.replaceState(history.state, '', url);
+  };
+
+  /** @param {URLSearchParams} params */
+  const restore = params => {
+    restoring = true;
+    for (const { buttons, select } of groups) {
+      const selected = buttons.find(b => b.dataset.value === params.get(select.name))
+        ?? buttons.find(b => b.dataset.value === 'all');
+      if (selected && !selected.classList.contains('active')) selected.click();
+    }
+    search.value = params.get('q') || '';
+    search.dispatchEvent(new Event('input'));
+    compact.checked = params.get('view') === 'compact';
+    restoring = false;
+  };
+
+  const readLocation = () => {
+    if (location.hash.startsWith('#paper-')) {
+      render();
+      return;
+    }
+    catalog.querySelector('.highlight')?.classList.remove('highlight');
+    restore(new URLSearchParams(location.search));
+    const params = render();
+    if (location.hash === '#catalog' || (!location.hash && params.size)) catalog.open = true;
+  };
+
+  for (const { buttons } of groups) {
+    for (const button of buttons) button.addEventListener('click', update);
+  }
+  search.addEventListener('input', update);
+  compact.addEventListener('change', update);
+  clear.addEventListener('click', () => {
+    restore(new URLSearchParams(compact.checked ? { view: 'compact' } : {}));
+    update();
+    search.focus();
+  });
+  window.addEventListener('hashchange', readLocation);
+  readLocation();
+  tools.hidden = false;
+})();
