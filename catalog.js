@@ -76,15 +76,19 @@
     restoring = false;
   };
 
+  const clearFilters = () => restore(new URLSearchParams(compact.checked ? { view: 'compact' } : {}));
+
   const readLocation = () => {
-    if (location.hash.startsWith('#paper-')) {
-      render();
-      return;
-    }
-    catalog.querySelector('.highlight')?.classList.remove('highlight');
+    const id = location.hash.slice(1);
+    const target = id.startsWith('paper-') && document.getElementById(id)?.closest('.card');
+    if (!target) catalog.querySelector('.highlight')?.classList.remove('highlight');
     restore(new URLSearchParams(location.search));
+    // A copied card link should reopen its list, unless later results or
+    // a stale search would hide that specific benchmark or historical alias.
+    if (target && target.classList.contains('hidden')) clearFilters();
     const params = render();
-    if (location.hash === '#catalog' || (!location.hash && params.size)) catalog.open = true;
+    if (target || id === 'catalog' || (!id && params.size)) catalog.open = true;
+    if (target) target.scrollIntoView({ block: 'nearest' });
   };
 
   for (const { buttons } of groups) {
@@ -93,7 +97,7 @@
   search.addEventListener('input', update);
   compact.addEventListener('change', update);
   clear.addEventListener('click', () => {
-    restore(new URLSearchParams(compact.checked ? { view: 'compact' } : {}));
+    clearFilters();
     update();
     search.focus();
   });

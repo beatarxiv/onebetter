@@ -34,6 +34,10 @@ def check_catalog(site: Path) -> None:
             pid = min(starters)
             page.locator(f'#catalog a[href="#paper-{pid}"]').click()
             expect(page.locator(f"#paper-{pid} .bound-box")).to_be_visible()
+            page.reload()
+            expect(page.get_by_role("checkbox", name="Compact view")).to_be_checked()
+            assert visible_ids(page) == {"paper-" + pid for pid in starters}
+            expect(page.locator(f"#paper-{pid} .bound-box")).to_be_visible()
             page.go_back()
             expect(page.locator(f"#paper-{pid} .bound-box")).to_be_hidden()
             page.locator("#clear-filters").click()
