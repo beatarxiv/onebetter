@@ -11,6 +11,9 @@ from urllib.parse import quote, unquote, urlencode, urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Tag
 
+from lab_pages import upgrade_contributor_page, upgrade_directory_page
+from observatory import BoardObservatory, build_observatory, inject_observatory_html
+
 DOMAIN = "onebetter.beatarxiv.org"
 ROOT = "https://beatarxiv.org/"
 PUBLIC_ROOT = f"https://{DOMAIN}/"
@@ -90,7 +93,11 @@ def rewrite_page_urls(page: BeautifulSoup, path: Path, site: Path) -> None:
             script.string = json.dumps(data, allow_nan=False).replace("<", r"\u003c")
 
 
-def prepare_home(page: BeautifulSoup, problems: Mapping[str, Problem]) -> None:
+def prepare_home(
+    page: BeautifulSoup,
+    problems: Mapping[str, Problem],
+    obs: BoardObservatory,
+) -> None:
     """Keep the board's controls and anchors, including the original copy handler."""
     header = required(page, "header")
     required(header, "h1").string = "OneBetter"
@@ -143,7 +150,12 @@ def prepare_home(page: BeautifulSoup, problems: Mapping[str, Problem]) -> None:
         required(welcome, ".hero-links").append(link)
 
     prepare_catalog(page, problems)
-    for element, parent, filename in (("style", "head", "scoreboard.css"), ("script", "body", "catalog.js")):
+    inject_observatory_html(page, obs)
+    for element, parent, filename in (
+        ("style", "head", "scoreboard.css"),
+        ("script", "body", "catalog.js"),
+        ("script", "body", "observatory.js"),
+    ):
         asset = page.new_tag(element)
         asset.string = (ASSETS / filename).read_text(encoding="utf-8")
         required(page, parent).append(asset)
@@ -187,18 +199,29 @@ def prepare_catalog(page: BeautifulSoup, problems: Mapping[str, Problem]) -> Non
         "html.parser"))
 
 
-def brand(path: Path, site: Path, problems: Mapping[str, Problem]) -> str:
+def brand(
+    path: Path,
+    site: Path,
+    problems: Mapping[str, Problem],
+    obs: BoardObservatory,
+    preparsed: BeautifulSoup | None = None,
+) -> str:
     home = path == site / "index.html"
-    page = BeautifulSoup(path.read_text(encoding="utf-8"), "html.parser")
+    page = preparsed if preparsed is not None else BeautifulSoup(path.read_text(encoding="utf-8"), "html.parser")
     title = required(page, "head title")
     if home:
         title.string = "OneBetter · Mathematical bounds on BeatArXiv"
-        prepare_home(page, problems)
+        prepare_home(page, problems, obs)
     else:
         title.string = title.get_text().removesuffix(" · BeatArXiv") + " · OneBetter"
         for link in page.select("a.back, nav.back a"):
             if link.get_text(strip=True) in {"BeatArXiv", "← BeatArXiv scoreboard"}:
                 link.string = link.get_text().replace("BeatArXiv", "OneBetter")
+        contrib_root = site / "contributors"
+        if path == contrib_root / "index.html":
+            upgrade_directory_page(page)
+        elif path.parent.parent == contrib_root:
+            upgrade_contributor_page(page, path.parent.name, obs)
     for meta in page.select('meta[property="og:title"], meta[name="twitter:title"]'):
         meta["content"] = title.get_text()
     existing_og_image = page.select_one('head meta[property="og:image"]')
@@ -276,10 +299,12 @@ def publish(site: Path) -> None:
     # Validate the whole board before touching the input. A malformed subpage
     # should leave the original build usable for inspection and a retry.
     home = site / "index.html"
-    pages = {home: brand(home, site, problems)}
+    home_soup = BeautifulSoup(home.read_text(encoding="utf-8"), "html.parser")
+    obs = build_observatory(site, {pid: p.label for pid, p in problems.items()}, home_soup)
+    pages = {home: brand(home, site, problems, obs, preparsed=home_soup)}
     for path in site.rglob("index.html"):
         if path != home:
-            pages[path] = brand(path, site, problems)
+            pages[path] = brand(path, site, problems, obs)
     for path, html in pages.items():
         path.write_text(html, encoding="utf-8")
     shutil.copyfile(OG_IMAGE_SRC, site / OG_IMAGE_FILENAME)

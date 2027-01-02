@@ -12,6 +12,44 @@
         compact instanceof HTMLInputElement && clear instanceof HTMLButtonElement &&
         empty && tools instanceof HTMLElement)) return;
 
+  let activeHolder = '';
+  const holderChip = document.createElement('button');
+  holderChip.type = 'button';
+  holderChip.className = 'action-link holder-filter-chip';
+  holderChip.hidden = true;
+  tools.append(holderChip);
+
+  const applyHolderFilter = () => {
+    const cards = catalog.querySelectorAll('article.card');
+    for (const card of cards) {
+      if (!activeHolder) {
+        card.classList.remove('holder-hidden');
+      } else {
+        const holder = (card.getAttribute('data-holder') || '').toLowerCase();
+        card.classList.toggle('holder-hidden', holder !== activeHolder);
+      }
+    }
+    holderChip.hidden = !activeHolder;
+    if (activeHolder) {
+      holderChip.textContent = `Lab records: @${activeHolder} ×`;
+    }
+  };
+
+  holderChip.addEventListener('click', () => {
+    activeHolder = '';
+    applyHolderFilter();
+    render();
+  });
+
+  window.addEventListener('onebetter:filter-holder', event => {
+    const detail = /** @type {CustomEvent<{holder?: string}>} */ (event).detail;
+    activeHolder = (detail?.holder || '').trim().toLowerCase();
+    applyHolderFilter();
+    catalog.open = true;
+    render();
+    catalog.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
   const groups = Array.from(catalog.querySelectorAll('.filters'), container => {
     const buttons = Array.from(container.querySelectorAll('button'));
     const name = buttons[0]?.dataset.filterGroup;
@@ -42,8 +80,9 @@
       if (select.value !== 'all') params.set(select.name, select.value);
     }
     if (search.value) params.set('q', search.value);
-    clear.disabled = !params.size;
-    empty.hidden = !!catalog.querySelector('article.card:not(.hidden)');
+    applyHolderFilter();
+    clear.disabled = !params.size && !activeHolder;
+    empty.hidden = !!catalog.querySelector('article.card:not(.hidden):not(.holder-hidden)');
     catalog.classList.toggle('compact', compact.checked);
     if (compact.checked) params.set('view', 'compact');
     return params;
@@ -76,7 +115,10 @@
     restoring = false;
   };
 
-  const clearFilters = () => restore(new URLSearchParams(compact.checked ? { view: 'compact' } : {}));
+  const clearFilters = () => {
+    activeHolder = '';
+    restore(new URLSearchParams(compact.checked ? { view: 'compact' } : {}));
+  };
 
   const readLocation = () => {
     const id = location.hash.slice(1);
@@ -85,7 +127,9 @@
     restore(new URLSearchParams(location.search));
     // A copied card link should reopen its list, unless later results or
     // a stale search would hide that specific benchmark or historical alias.
-    if (target && target.classList.contains('hidden')) clearFilters();
+    if (target && (target.classList.contains('hidden') || target.classList.contains('holder-hidden'))) {
+      clearFilters();
+    }
     const params = render();
     if (target || id === 'catalog' || (!id && params.size)) catalog.open = true;
     if (target) target.scrollIntoView({ block: 'nearest' });
